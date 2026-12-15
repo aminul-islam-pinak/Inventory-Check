@@ -16,7 +16,13 @@ import {
 import { Product, ProductTag, StockStatus, StoreSettings } from '../types/catalog';
 import { STUDIO_IMAGES } from '../data/defaultCatalog';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../firebase';
-import { sanitizeCategory } from '../services/catalogService';
+import {
+  addAdminInvite,
+  AdminInviteRecord,
+  listAdminInvites,
+  removeAdminInvite,
+  sanitizeCategory,
+} from '../services/catalogService';
 import { ProductThumbnail } from './ProductThumbnail';
 
 interface CatalogManagerDrawerProps {
@@ -25,6 +31,7 @@ interface CatalogManagerDrawerProps {
   user: User | null;
   authReady: boolean;
   isAdmin: boolean;
+  isOwner: boolean;
   adminChecking: boolean;
   onSignIn: () => Promise<void>;
   onSignInRedirect: () => Promise<void>;
@@ -43,7 +50,7 @@ interface CatalogManagerDrawerProps {
   onImportProducts: (items: Product[]) => Promise<void>;
 }
 
-type ManagerTab = 'products' | 'store' | 'import';
+type ManagerTab = 'products' | 'store' | 'import' | 'admins';
 
 const STUDIO_PRESET_OPTIONS = [
   { label: 'No photo (Icon)', value: '' },
@@ -61,6 +68,7 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
   user,
   authReady,
   isAdmin,
+  isOwner,
   adminChecking,
   onSignIn,
   onSignInRedirect,
@@ -103,11 +111,27 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
   const [importError, setImportError] = useState('');
   const [importSuccess, setImportSuccess] = useState('');
   const [csvCopied, setCsvCopied] = useState(false);
+  const [adminInvites, setAdminInvites] = useState<AdminInviteRecord[]>([]);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [adminsLoading, setAdminsLoading] = useState(false);
   const csvInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setStoreDraft(settings);
   }, [settings]);
+
+  useEffect(() => {
+    if (!isOpen || !isOwner || activeTab !== 'admins') return;
+    setAdminsLoading(true);
+    void listAdminInvites()
+      .then((list) => setAdminInvites(list))
+      .catch((err) => {
+        setActionError(
+          err instanceof Error ? err.message : 'Failed to load admin list.'
+        );
+      })
+      .finally(() => setAdminsLoading(false));
+  }, [isOpen, isOwner, activeTab]);
 
   useEffect(() => {
     if (editingProduct) {
@@ -590,7 +614,7 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
                 Admin Access Required
               </h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Signed in as <span className="font-semibold text-slate-900">{user.email}</span>, which does not have store admin permission. Please sign in with the store owner account ({BOOTSTRAPPED_ADMIN_EMAIL}).
+                Signed in as <span className="font-semibold text-slate-900">{user.email}</span>, which does not have store admin permission. Ask the store owner ({BOOTSTRAPPED_ADMIN_EMAIL}) to add your email in Manage Catalog → Admins, or switch account.
               </p>
               <button
                 type="button"
@@ -606,19 +630,20 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
           <>
             {/* Segmented Tabs */}
             <div className="px-5 pt-3 pb-2 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1 overflow-x-auto">
                 {(
                   [
                     { id: 'products', label: 'Products' },
                     { id: 'store', label: 'Store Info' },
                     { id: 'import', label: 'Import / Export' },
+                    ...(isOwner ? [{ id: 'admins' as const, label: 'Admins' }] : []),
                   ] as const
                 ).map((tab) => (
                   <button
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                       activeTab === tab.id
                         ? 'bg-slate-900 text-white'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -628,7 +653,10 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
                   </button>
                 ))}
               </div>
-              <span className="text-[11px] text-slate-500 truncate max-w-[180px]">
+              <span
+                title={user.email || ''}
+                className="hidden sm:inline-block text-[11px] text-slate-500 truncate max-w-[130px] shrink-0"
+              >
                 {user.email}
               </span>
             </div>
@@ -1247,6 +1275,126 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
                     )}
                     {importSuccess && (
                       <p className="text-xs font-medium text-emerald-700">{importSuccess}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'admins' && isOwner && (
+                <div className="space-y-5">
+                  <div className="p-4 border border-slate-200 rounded-lg space-y-3">
+                    <div>
+                      <h3 className="font-display text-sm font-bold text-slate-900">
+                        Grant Admin Access
+                      </h3>
+                      <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                        Add another Google email address so they can sign in and add, update, delete products, or manage stock.
+                      </p>
+                    </div>
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        setActionError('');
+                        setBusyAction(true);
+                        try {
+                          const created = await addAdminInvite(inviteEmail);
+                          setAdminInvites((prev) =>
+                            prev.some((a) => a.email === created.email)
+                              ? prev
+                              : [...prev, created]
+                          );
+                          setInviteEmail('');
+                        } catch (err) {
+                          setActionError(
+                            err instanceof Error
+                              ? err.message
+                              : 'Failed to add admin email.'
+                          );
+                        } finally {
+                          setBusyAction(false);
+                        }
+                      }}
+                      className="flex items-center gap-2"
+                    >
+                      <input
+                        type="email"
+                        required
+                        value={inviteEmail}
+                        onChange={(e) => setInviteEmail(e.target.value)}
+                        placeholder="staff@gmail.com"
+                        className="flex-1 bg-white border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-blue-600"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busyAction}
+                        className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {busyAction ? 'Adding...' : 'Add Admin'}
+                      </button>
+                    </form>
+                  </div>
+
+                  <div className="border border-slate-200 rounded-lg overflow-hidden divide-y divide-slate-200">
+                    <div className="p-3 bg-slate-50 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-900 truncate">
+                          {BOOTSTRAPPED_ADMIN_EMAIL}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Store Owner · Permanent
+                        </div>
+                      </div>
+                    </div>
+
+                    {adminsLoading ? (
+                      <div className="p-4 text-xs text-slate-500">
+                        Loading invited admins...
+                      </div>
+                    ) : adminInvites.length === 0 ? (
+                      <div className="p-4 text-xs text-slate-500">
+                        No additional staff admins added yet.
+                      </div>
+                    ) : (
+                      adminInvites.map((adm) => (
+                        <div
+                          key={adm.email}
+                          className="p-3 bg-white flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 truncate">
+                              {adm.email}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              Store Admin
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={async () => {
+                              setActionError('');
+                              setBusyAction(true);
+                              try {
+                                await removeAdminInvite(adm.email);
+                                setAdminInvites((prev) =>
+                                  prev.filter((a) => a.email !== adm.email)
+                                );
+                              } catch (err) {
+                                setActionError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Failed to remove admin.'
+                                );
+                              } finally {
+                                setBusyAction(false);
+                              }
+                            }}
+                            className="px-2.5 py-1 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 disabled:opacity-50 cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))
                     )}
                   </div>
                 </div>

@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -12,6 +13,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import {
@@ -57,6 +59,13 @@ function formatFirestoreTimestamp(ts: unknown, fallback: string): string {
   return fallback;
 }
 
+const ADMIN_INVITES_PATH = 'adminInvites';
+
+export interface AdminInviteRecord {
+  email: string;
+  role: 'admin';
+}
+
 export async function checkIsAdmin(user: User | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
   const email = (
@@ -65,12 +74,73 @@ export async function checkIsAdmin(user: User | null): Promise<boolean> {
     ''
   ).toLowerCase();
   if (email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) return true;
+
   const adminPath = `admins/${user.uid}`;
   try {
-    const snap = await getDoc(doc(db, 'admins', user.uid));
-    return snap.exists();
+    const uidSnap = await getDoc(doc(db, 'admins', user.uid));
+    if (uidSnap.exists()) return true;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, adminPath);
+  }
+
+  if (email) {
+    const invitePath = `${ADMIN_INVITES_PATH}/${email}`;
+    try {
+      const inviteSnap = await getDoc(doc(db, ADMIN_INVITES_PATH, email));
+      return inviteSnap.exists();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, invitePath);
+    }
+  }
+
+  return false;
+}
+
+export async function listAdminInvites(): Promise<AdminInviteRecord[]> {
+  try {
+    const q = query(
+      collection(db, ADMIN_INVITES_PATH),
+      where('role', '==', 'admin'),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      email: String(d.data().email || d.id),
+      role: 'admin',
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, ADMIN_INVITES_PATH);
+  }
+}
+
+export async function addAdminInvite(rawEmail: string): Promise<AdminInviteRecord> {
+  const email = rawEmail.trim().toLowerCase();
+  if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) {
+    throw new Error('Please enter a valid email address.');
+  }
+  if (email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+    throw new Error('Store owner already has permanent admin access.');
+  }
+  const path = `${ADMIN_INVITES_PATH}/${email}`;
+  try {
+    await setDoc(doc(db, ADMIN_INVITES_PATH, email), {
+      email,
+      role: 'admin',
+      createdAt: serverTimestamp(),
+    });
+    return { email, role: 'admin' };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function removeAdminInvite(rawEmail: string): Promise<void> {
+  const email = rawEmail.trim().toLowerCase();
+  const path = `${ADMIN_INVITES_PATH}/${email}`;
+  try {
+    await deleteDoc(doc(db, ADMIN_INVITES_PATH, email));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

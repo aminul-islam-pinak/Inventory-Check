@@ -7,7 +7,7 @@ import {
   signOut,
   User,
 } from 'firebase/auth';
-import { auth, googleProvider } from './firebase';
+import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from './firebase';
 import { DEFAULT_PRODUCTS, DEFAULT_STORE_SETTINGS } from './data/defaultCatalog';
 import { Product, QuickNavFilter, StoreSettings } from './types/catalog';
 import {
@@ -305,6 +305,14 @@ export default function App() {
         user={user}
         authReady={authReady}
         isAdmin={isAdmin}
+        isOwner={
+          Boolean(user?.emailVerified) &&
+          (
+            user?.email ||
+            user?.providerData?.find((p) => p.email)?.email ||
+            ''
+          ).toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+        }
         adminChecking={adminChecking}
         onSignIn={handleSignIn}
         onSignInRedirect={handleSignInRedirect}

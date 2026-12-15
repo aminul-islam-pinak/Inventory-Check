@@ -11,6 +11,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidEmailDocId(emailId) {
+      return emailId is string && emailId.size() >= 3 && emailId.size() <= 120 && emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -33,8 +37,10 @@ service cloud.firestore {
 
     function isAdmin() {
       return isBootstrappedAdmin() || (
-        isVerifiedUser() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        isVerifiedUser() && (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+          exists(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower()))
+        )
       );
     }
 
@@ -178,6 +184,24 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
 
       allow delete: if isBootstrappedAdmin() && isValidId(adminId);
+    }
+
+    match /adminInvites/{inviteEmail} {
+      allow get: if isVerifiedUser() && isValidEmailDocId(inviteEmail) && (
+        request.auth.token.email.lower() == inviteEmail ||
+        isBootstrappedAdmin()
+      );
+      allow list: if isBootstrappedAdmin() && resource.data.role == 'admin';
+
+      allow create: if isBootstrappedAdmin()
+        && isValidEmailDocId(inviteEmail)
+        && isValidAdminUser(incoming())
+        && incoming().email.lower() == inviteEmail
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isBootstrappedAdmin() && isValidEmailDocId(inviteEmail);
     }
   }
 }

@@ -170,6 +170,12 @@
         "$ref": "#/entities/AdminUser"
       },
       "description": "Store admin RBAC roster controlled by the bootstrapped store owner."
+    },
+    "/adminInvites/{inviteEmail}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Email-keyed store admin allowlist managed exclusively by the bootstrapped store owner."
     }
   }
 }
