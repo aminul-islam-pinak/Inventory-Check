@@ -1,0 +1,175 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "A catalog product item displayed on the GadgetFiya product list with stock status and promotion tag.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Product display title"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[A-Z0-9 &\\-/]+$",
+          "description": "Uppercase product category name"
+        },
+        "sku": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional SKU or model code"
+        },
+        "variants": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional variant or color specification summary"
+        },
+        "price": {
+          "type": "number",
+          "description": "Optional unit price"
+        },
+        "stock": {
+          "type": "string",
+          "enum": ["available", "out_of_stock"],
+          "description": "Live inventory availability"
+        },
+        "tag": {
+          "type": "string",
+          "enum": ["none", "offer", "new", "hot"],
+          "description": "Catalog highlight badge"
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Image path or URL for the product thumbnail"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Short product specification notes"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of admin who last created or updated the item"
+        }
+      },
+      "required": ["name", "category", "stock", "tag", "createdAt", "updatedAt"]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Public storefront profile, contact info, and catalog display preferences for GadgetFiya.",
+      "type": "object",
+      "properties": {
+        "storeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "tagline": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "sheetTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "hours": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "website": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "currencySymbol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8
+        },
+        "showPrices": {
+          "type": "boolean"
+        },
+        "showSku": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": ["storeName", "sheetTitle", "currencySymbol", "showPrices", "showSku", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized store administrator record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": {
+        "$ref": "#/entities/Product"
+      },
+      "description": "Publicly readable GadgetFiya product catalog managed exclusively by verified store admins."
+    },
+    "/storeSettings/{settingId}": {
+      "schema": {
+        "$ref": "#/entities/StoreSettings"
+      },
+      "description": "Public storefront configuration and contact details managed exclusively by verified store admins."
+    },
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Store admin RBAC roster controlled by the bootstrapped store owner."
+    }
+  }
+}

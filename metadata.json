@@ -1,0 +1,6 @@
+{
+  "name": "Gadget Peaky — Product Catalog Sheet",
+  "description": "Shareable and printable A4 product catalog, live stock list, and inventory manager for electronics and gadget stores.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
