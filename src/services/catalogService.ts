@@ -59,7 +59,12 @@ function formatFirestoreTimestamp(ts: unknown, fallback: string): string {
 
 export async function checkIsAdmin(user: User | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
-  if (user.email === BOOTSTRAPPED_ADMIN_EMAIL) return true;
+  const email = (
+    user.email ||
+    user.providerData?.find((p) => p.email)?.email ||
+    ''
+  ).toLowerCase();
+  if (email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) return true;
   const adminPath = `admins/${user.uid}`;
   try {
     const snap = await getDoc(doc(db, 'admins', user.uid));
@@ -346,16 +351,22 @@ export async function importProductsToCloud(items: Product[]): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Admin sign-in required.');
 
-  const chunkSize = 50;
+  const chunkSize = 40;
   for (let i = 0; i < items.length; i += chunkSize) {
-    const batch = writeBatch(db);
     const slice = items.slice(i, i + chunkSize);
-    slice.forEach((item) => {
+    const existingSnaps = await Promise.all(
+      slice.map((item) => getDoc(doc(db, PRODUCTS_PATH, sanitizeId(item.id))))
+    );
+
+    const batch = writeBatch(db);
+    slice.forEach((item, idx) => {
       const id = sanitizeId(item.id);
       const ref = doc(db, PRODUCTS_PATH, id);
+      const snap = existingSnaps[idx];
+      const existingCreatedAt = snap.exists() ? snap.data().createdAt : null;
       batch.set(ref, {
         ...buildProductFields(item, uid),
-        createdAt: serverTimestamp(),
+        createdAt: existingCreatedAt || serverTimestamp(),
       });
     });
     try {

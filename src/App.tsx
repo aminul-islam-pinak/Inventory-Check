@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User,
+} from 'firebase/auth';
 import { auth, googleProvider } from './firebase';
 import { DEFAULT_PRODUCTS, DEFAULT_STORE_SETTINGS } from './data/defaultCatalog';
 import { Product, QuickNavFilter, StoreSettings } from './types/catalog';
@@ -50,8 +57,12 @@ export default function App() {
   const [managerOpen, setManagerOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
 
-  // Auth listener
+  // Auth listener + redirect result completion
   useEffect(() => {
+    void getRedirectResult(auth).catch((err) => {
+      console.error('Redirect sign-in error:', err);
+    });
+
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
@@ -162,6 +173,10 @@ export default function App() {
 
   const handleSignIn = async () => {
     await signInWithPopup(auth, googleProvider);
+  };
+
+  const handleSignInRedirect = async () => {
+    await signInWithRedirect(auth, googleProvider);
   };
 
   const handleSignOut = async () => {
@@ -278,7 +293,7 @@ export default function App() {
           setEditingProduct(product);
           setManagerOpen(true);
         }}
-        onToggleStock={(id) => void handleToggleStock(id)}
+        onToggleStock={handleToggleStock}
       />
 
       <CatalogManagerDrawer
@@ -292,6 +307,7 @@ export default function App() {
         isAdmin={isAdmin}
         adminChecking={adminChecking}
         onSignIn={handleSignIn}
+        onSignInRedirect={handleSignInRedirect}
         onSignOut={handleSignOut}
         hasCloudCatalog={hasCloudCatalog}
         onSeedStarterCatalog={seedStarterCatalogInCloud}

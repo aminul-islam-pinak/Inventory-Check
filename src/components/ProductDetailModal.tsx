@@ -9,7 +9,7 @@ interface ProductDetailModalProps {
   isAdmin: boolean;
   onClose: () => void;
   onEdit: (product: Product) => void;
-  onToggleStock: (productId: string) => void;
+  onToggleStock: (productId: string) => Promise<void>;
 }
 
 export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
@@ -21,6 +21,13 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   onToggleStock,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [toggling, setToggling] = useState(false);
+  const [toggleError, setToggleError] = useState('');
+
+  useEffect(() => {
+    setToggleError('');
+    setToggling(false);
+  }, [product?.id]);
 
   useEffect(() => {
     if (!product) return;
@@ -34,6 +41,20 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   if (!product) return null;
 
   const isAvailable = product.stock === 'available';
+
+  const handleToggle = async () => {
+    setToggleError('');
+    setToggling(true);
+    try {
+      await onToggleStock(product.id);
+    } catch (err) {
+      setToggleError(
+        err instanceof Error ? err.message : 'Failed to update stock status.'
+      );
+    } finally {
+      setToggling(false);
+    }
+  };
 
   const handleCopy = () => {
     const pricePart =
@@ -136,16 +157,27 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           </div>
         </div>
 
+        {toggleError && (
+          <div className="mx-5 mb-3 p-2 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded">
+            {toggleError}
+          </div>
+        )}
+
         <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             {isAdmin && (
               <>
                 <button
                   type="button"
-                  onClick={() => onToggleStock(product.id)}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 transition-colors cursor-pointer"
+                  disabled={toggling}
+                  onClick={() => void handleToggle()}
+                  className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 disabled:opacity-60 transition-colors cursor-pointer"
                 >
-                  {isAvailable ? 'Mark Stock Out' : 'Mark Available'}
+                  {toggling
+                    ? 'Updating...'
+                    : isAvailable
+                    ? 'Mark Stock Out'
+                    : 'Mark Available'}
                 </button>
                 <button
                   type="button"

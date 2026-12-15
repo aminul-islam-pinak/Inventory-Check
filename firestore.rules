@@ -28,7 +28,7 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'aminulislam2025.skz@gmail.com';
+      return isVerifiedUser() && request.auth.token.email.lower() == 'aminulislam2025.skz@gmail.com';
     }
 
     function isAdmin() {

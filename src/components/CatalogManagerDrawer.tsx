@@ -27,6 +27,7 @@ interface CatalogManagerDrawerProps {
   isAdmin: boolean;
   adminChecking: boolean;
   onSignIn: () => Promise<void>;
+  onSignInRedirect: () => Promise<void>;
   onSignOut: () => Promise<void>;
   hasCloudCatalog: boolean;
   onSeedStarterCatalog: () => Promise<void>;
@@ -62,6 +63,7 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
   isAdmin,
   adminChecking,
   onSignIn,
+  onSignInRedirect,
   onSignOut,
   hasCloudCatalog,
   onSeedStarterCatalog,
@@ -92,10 +94,15 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
   const [formNotes, setFormNotes] = useState('');
 
   const [storeDraft, setStoreDraft] = useState<StoreSettings>(settings);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [showRedirectFallback, setShowRedirectFallback] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [actionError, setActionError] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
   const [importError, setImportError] = useState('');
+  const [importSuccess, setImportSuccess] = useState('');
+  const [csvCopied, setCsvCopied] = useState(false);
   const csvInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -216,8 +223,100 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
     }
   };
 
-  const handleExportCsv = () => {
-    const headers = ['id', 'name', 'category', 'sku', 'variants', 'price', 'stock', 'tag'];
+  const handleGoogleSignIn = async () => {
+    setAuthError('');
+    setShowRedirectFallback(false);
+    setAuthBusy(true);
+    try {
+      await onSignIn();
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      const message = err instanceof Error ? err.message : String(err);
+
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        setAuthError(
+          'Browser blocked the Google sign-in popup. Allow popups for this site or use Redirect Sign-In below.'
+        );
+        setShowRedirectFallback(true);
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAuthError('Sign-in popup was closed before completing. Please try again.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `Domain "${window.location.hostname}" is not authorized in Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError(
+          'Google Sign-In is not enabled in Firebase Console → Authentication → Sign-in method.'
+        );
+      } else {
+        setAuthError(message || 'Google sign-in failed. Please try again.');
+        setShowRedirectFallback(true);
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleRedirectSignIn = async () => {
+    setAuthError('');
+    setAuthBusy(true);
+    try {
+      await onSignInRedirect();
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Redirect sign-in failed.'
+      );
+      setAuthBusy(false);
+    }
+  };
+
+  const handleDeleteClick = async (id: string) => {
+    setActionError('');
+    setBusyAction(true);
+    try {
+      await onDeleteProduct(id);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Failed to delete product.'
+      );
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleToggleStockClick = async (id: string) => {
+    setActionError('');
+    setBusyAction(true);
+    try {
+      await onToggleStock(id);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Failed to update stock status.'
+      );
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const buildCsvString = () => {
+    const headers = [
+      'id',
+      'name',
+      'category',
+      'sku',
+      'variants',
+      'price',
+      'stock',
+      'tag',
+      'imageUrl',
+      'notes',
+    ];
     const escape = (val: string) => `"${val.replace(/"/g, '""')}"`;
     const rows = products.map((p) =>
       [
@@ -229,28 +328,47 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
         typeof p.price === 'number' ? String(p.price) : '',
         p.stock,
         p.tag,
+        p.imageUrl || '',
+        p.notes || '',
       ]
         .map(escape)
         .join(',')
     );
-    const csv = [headers.join(','), ...rows].join('\n');
+    return [headers.join(','), ...rows].join('\n');
+  };
+
+  const handleExportCsv = () => {
+    const csv = '\uFEFF' + buildCsvString();
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
     link.download = `${settings.storeName.toLowerCase().replace(/\s+/g, '-')}-catalog.csv`;
+    link.style.display = 'none';
+    document.body.appendChild(link);
     link.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleCopyCsv = () => {
+    navigator.clipboard?.writeText(buildCsvString()).then(() => {
+      setCsvCopied(true);
+      setTimeout(() => setCsvCopied(false), 2000);
+    });
   };
 
   const handleImportCsv = (e: React.ChangeEvent<HTMLInputElement>) => {
     setImportError('');
+    setImportSuccess('');
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+
     const reader = new FileReader();
     reader.onload = async () => {
       try {
-        const text = String(reader.result || '');
+        const text = String(reader.result || '').replace(/^\uFEFF/, '');
         const lines = text
           .split(/\r?\n/)
           .map((l) => l.trim())
@@ -281,27 +399,36 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
           return out.map((c) => c.trim());
         };
 
-        const header = parseLine(lines[0]).map((h) => h.toLowerCase());
-        const nameIdx = header.indexOf('name');
-        const catIdx = header.indexOf('category');
+        const header = parseLine(lines[0]).map((h) => h.toLowerCase().trim());
+        const findCol = (aliases: string[]) =>
+          header.findIndex((h) => aliases.includes(h));
+
+        const idIdx = findCol(['id']);
+        const nameIdx = findCol(['name', 'product name', 'title', 'product']);
+        const catIdx = findCol(['category', 'cat']);
         if (nameIdx === -1) {
-          setImportError('CSV header must include a "name" column.');
+          setImportError('CSV header must include a "name" (or "Product Name") column.');
           return;
         }
-        const skuIdx = header.indexOf('sku');
-        const varIdx = header.indexOf('variants');
-        const priceIdx = header.indexOf('price');
-        const stockIdx = header.indexOf('stock');
-        const tagIdx = header.indexOf('tag');
+        const skuIdx = findCol(['sku', 'code']);
+        const varIdx = findCol(['variants', 'variant', 'specs']);
+        const priceIdx = findCol(['price', 'unit price']);
+        const stockIdx = findCol(['stock', 'status', 'availability']);
+        const tagIdx = findCol(['tag', 'badge', 'label']);
+        const imgIdx = findCol(['imageurl', 'image', 'photo']);
+        const notesIdx = findCol(['notes', 'description']);
 
         const parsed: Product[] = lines.slice(1).map((line, i) => {
           const cols = parseLine(line);
-          const rawStock = (cols[stockIdx] || '').toLowerCase();
-          const rawTag = (cols[tagIdx] || '').toLowerCase();
-          const rawPrice = priceIdx >= 0 ? Number(cols[priceIdx]) : NaN;
+          const rawStock = (stockIdx >= 0 ? cols[stockIdx] || '' : '').toLowerCase();
+          const rawTag = (tagIdx >= 0 ? cols[tagIdx] || '' : '').toLowerCase();
+          const cleanPriceStr =
+            priceIdx >= 0 ? (cols[priceIdx] || '').replace(/[^0-9.]/g, '') : '';
+          const rawPrice = cleanPriceStr ? Number(cleanPriceStr) : NaN;
+          const rawId = idIdx >= 0 && cols[idIdx] ? cols[idIdx] : '';
 
           return {
-            id: `imp-${Date.now()}-${i}`,
+            id: rawId || `imp-${Date.now()}-${i}`,
             name: (cols[nameIdx] || `Product ${i + 1}`).slice(0, 200),
             category: sanitizeCategory(
               catIdx >= 0 && cols[catIdx] ? cols[catIdx] : 'GENERAL'
@@ -309,17 +436,36 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
             sku: skuIdx >= 0 && cols[skuIdx] ? cols[skuIdx].slice(0, 64) : undefined,
             variants:
               varIdx >= 0 && cols[varIdx] ? cols[varIdx].slice(0, 240) : undefined,
-            price: Number.isFinite(rawPrice) ? rawPrice : undefined,
-            stock: rawStock.includes('out') ? 'out_of_stock' : 'available',
+            price:
+              Number.isFinite(rawPrice) && rawPrice >= 0
+                ? Math.min(10000000, rawPrice)
+                : undefined,
+            stock:
+              rawStock.includes('out') || rawStock === '0' || rawStock === 'no'
+                ? 'out_of_stock'
+                : 'available',
             tag:
-              rawTag === 'offer' || rawTag === 'new' || rawTag === 'hot'
-                ? rawTag
+              rawTag.includes('offer')
+                ? 'offer'
+                : rawTag.includes('new')
+                ? 'new'
+                : rawTag.includes('hot')
+                ? 'hot'
                 : 'none',
+            imageUrl:
+              imgIdx >= 0 && cols[imgIdx] && cols[imgIdx].length <= 2000
+                ? cols[imgIdx]
+                : undefined,
+            notes:
+              notesIdx >= 0 && cols[notesIdx]
+                ? cols[notesIdx].slice(0, 500)
+                : undefined,
           };
         });
 
         setBusyAction(true);
         await onImportProducts(parsed);
+        setImportSuccess(`Imported ${parsed.length} products to cloud.`);
         setActiveTab('products');
       } catch (err) {
         setImportError(
@@ -411,12 +557,30 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => void onSignIn()}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors cursor-pointer"
+                disabled={authBusy}
+                onClick={() => void handleGoogleSignIn()}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-60 transition-colors cursor-pointer"
               >
                 <LogIn className="w-4 h-4" />
-                <span>Sign in with Google</span>
+                <span>{authBusy ? 'Signing in...' : 'Sign in with Google'}</span>
               </button>
+
+              {authError && (
+                <div className="p-2.5 text-xs text-left font-medium text-red-700 bg-red-50 border border-red-200 rounded-md leading-relaxed">
+                  {authError}
+                </div>
+              )}
+
+              {showRedirectFallback && (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => void handleRedirectSignIn()}
+                  className="w-full px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-100 border border-slate-300 rounded-md hover:bg-slate-200 disabled:opacity-60 cursor-pointer"
+                >
+                  Continue with Page Redirect Sign-In
+                </button>
+              )}
             </div>
           </div>
         ) : !isAdmin ? (
@@ -597,7 +761,7 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
                             type="number"
                             min="0"
                             max="10000000"
-                            step="1"
+                            step="any"
                             value={formPrice}
                             onChange={(e) => setFormPrice(e.target.value)}
                             placeholder="2950"
@@ -660,14 +824,14 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
 
                         <div>
                           <label className="block text-xs font-semibold text-slate-700 mb-1">
-                            Or Image URL
+                            Or Image URL / Path
                           </label>
                           <input
-                            type="url"
+                            type="text"
                             maxLength={2000}
                             value={formImageUrl}
                             onChange={(e) => setFormImageUrl(e.target.value)}
-                            placeholder="https://..."
+                            placeholder="https://... or /src/assets/..."
                             className="w-full bg-white border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-blue-600"
                           />
                         </div>
@@ -763,13 +927,13 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 type="button"
-                                disabled={!hasCloudCatalog}
+                                disabled={!hasCloudCatalog || busyAction}
                                 title={
                                   hasCloudCatalog
                                     ? 'Toggle stock'
                                     : 'Publish starter catalog first to toggle stock'
                                 }
-                                onClick={() => void onToggleStock(item.id)}
+                                onClick={() => void handleToggleStockClick(item.id)}
                                 className={`px-2 py-1 text-[11px] font-semibold rounded border cursor-pointer disabled:opacity-50 ${
                                   avail
                                     ? 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
@@ -805,8 +969,8 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
                               </button>
                               <button
                                 type="button"
-                                disabled={!hasCloudCatalog}
-                                onClick={() => void onDeleteProduct(item.id)}
+                                disabled={!hasCloudCatalog || busyAction}
+                                onClick={() => void handleDeleteClick(item.id)}
                                 aria-label={`Delete ${item.name}`}
                                 className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer disabled:opacity-40"
                               >
@@ -1025,14 +1189,30 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
                     <p className="text-xs text-slate-600 leading-relaxed">
                       Download your live catalog as a spreadsheet-ready CSV file for backup or bulk editing in Excel or Google Sheets.
                     </p>
-                    <button
-                      type="button"
-                      onClick={handleExportCsv}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 rounded-md hover:bg-slate-800 cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Download CSV ({products.length} items)</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleExportCsv}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 rounded-md hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download CSV ({products.length} items)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyCsv}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer"
+                      >
+                        {csvCopied ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>CSV Copied</span>
+                          </>
+                        ) : (
+                          <span>Copy CSV Text</span>
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   <div className="p-4 border border-slate-200 rounded-lg space-y-2.5">
@@ -1042,7 +1222,7 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
                     <p className="text-xs text-slate-600 leading-relaxed">
                       Upload a CSV with columns:{' '}
                       <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">
-                        name, category, sku, variants, price, stock, tag
+                        name, category, sku, variants, price, stock, tag, imageUrl, notes
                       </code>
                       . Imported items will be written directly to Firestore.
                     </p>
@@ -1064,6 +1244,9 @@ export const CatalogManagerDrawer: React.FC<CatalogManagerDrawerProps> = ({
                     </button>
                     {importError && (
                       <p className="text-xs font-medium text-red-700">{importError}</p>
+                    )}
+                    {importSuccess && (
+                      <p className="text-xs font-medium text-emerald-700">{importSuccess}</p>
                     )}
                   </div>
                 </div>
